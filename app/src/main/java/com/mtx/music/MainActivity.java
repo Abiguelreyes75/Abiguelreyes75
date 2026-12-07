@@ -46,7 +46,8 @@ public class MainActivity extends Activity {
 
     private KeepAliveWebView web;
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
-    private final AudioFx fx = new AudioFx();
+    private AudioFx fx;
+    private NativeAudio player;
     private AudioManager audio;
     private ContentObserver volumeObserver;
     private int lastVolume = -1;
@@ -111,6 +112,11 @@ public class MainActivity extends Activity {
             }
         });
 
+        // reproductor propio (audio de YouTube con ExoPlayer) y sus efectos
+        player = new NativeAudio(this, js -> runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); }));
+        fx = new AudioFx(player.sessionId());
+        sendBroadcast(effectSession(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)); // ecualizadores del sistema (Dolby, Wavelet...)
+
         web.addJavascriptInterface(new Bridge(), "MtxNative");
         web.loadUrl("https://" + HOST + "/index.html");
 
@@ -167,16 +173,25 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         instance = null;
         if (volumeObserver != null) getContentResolver().unregisterContentObserver(volumeObserver);
-        fx.release();
+        if (player != null) sendBroadcast(effectSession(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION));
+        if (fx != null) fx.release();
+        if (player != null) player.release();
         stopService(new Intent(this, PlaybackService.class));
         if (web != null) { web.destroy(); web = null; }
         pool.shutdownNow();
         super.onDestroy();
     }
 
+    private Intent effectSession(String action) {
+        return new Intent(action)
+                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.sessionId())
+                .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, getPackageName())
+                .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC);
+    }
+
     private Intent systemEqIntent() {
         return new Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
-                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, 0)
+                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.sessionId())
                 .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, getPackageName())
                 .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC);
     }
@@ -237,6 +252,25 @@ public class MainActivity extends Activity {
         public void setPlaying(boolean playing, String title, String artist, String thumbnail, double position, double duration) {
             PlaybackService.update(MainActivity.this, playing, title, artist, thumbnail, position, duration);
         }
+
+        /** Reproductor propio: tok identifica la canción; los eventos vuelven por window.__mtxAudio. */
+        @JavascriptInterface
+        public void audioLoad(int tok, String videoId, double startSec) {
+            if (videoId == null || !videoId.matches("[\\w-]{11}")) return;
+            runOnUiThread(() -> player.load(tok, videoId, startSec));
+        }
+
+        @JavascriptInterface
+        public void audioPlay(int tok) { runOnUiThread(() -> player.play(tok)); }
+
+        @JavascriptInterface
+        public void audioPause(int tok) { runOnUiThread(() -> player.pause(tok)); }
+
+        @JavascriptInterface
+        public void audioSeek(int tok, double sec) { runOnUiThread(() -> player.seek(tok, sec)); }
+
+        @JavascriptInterface
+        public void audioStop(int tok) { runOnUiThread(() -> player.stop(tok)); }
 
         /** Volumen multimedia del teléfono, 0..100 (la barra de volumen de la app). */
         @JavascriptInterface

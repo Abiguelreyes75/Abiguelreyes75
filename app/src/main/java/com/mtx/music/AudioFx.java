@@ -9,10 +9,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Ecualizador, refuerzo de bajos, sonido 3D y volumen extra sobre la salida de audio (sesión 0).
- * El sonido sale del reproductor de YouTube dentro del WebView, que no da su propia sesión de audio,
- * así que se usa la sesión global. Algunos teléfonos no la permiten: entonces supported = false
- * y la app ofrece el ecualizador del sistema.
+ * Ecualizador, refuerzo de bajos, sonido 3D y volumen extra sobre la sesión de audio del
+ * reproductor propio (NativeAudio). Si algún efecto no existe en el teléfono, se oculta.
  */
 class AudioFx {
 
@@ -21,14 +19,17 @@ class AudioFx {
     private Virtualizer virt;
     private LoudnessEnhancer loud;
     private boolean created;
+    private final int session;
+
+    AudioFx(int session) { this.session = session; }
 
     private synchronized void create() {
         if (created) return;
         created = true;
-        try { eq = new Equalizer(0, 0); } catch (Throwable e) { eq = null; }
-        try { bass = new BassBoost(0, 0); if (!bass.getStrengthSupported()) { bass.release(); bass = null; } } catch (Throwable e) { bass = null; }
-        try { virt = new Virtualizer(0, 0); if (!virt.getStrengthSupported()) { virt.release(); virt = null; } } catch (Throwable e) { virt = null; }
-        try { loud = new LoudnessEnhancer(0); } catch (Throwable e) { loud = null; }
+        try { eq = new Equalizer(0, session); } catch (Throwable e) { eq = null; }
+        try { bass = new BassBoost(0, session); if (!bass.getStrengthSupported()) { bass.release(); bass = null; } } catch (Throwable e) { bass = null; }
+        try { virt = new Virtualizer(0, session); if (!virt.getStrengthSupported()) { virt.release(); virt = null; } } catch (Throwable e) { virt = null; }
+        try { loud = new LoudnessEnhancer(session); } catch (Throwable e) { loud = null; }
     }
 
     synchronized String info(boolean systemPanel) {

@@ -137,14 +137,19 @@
     if (a) tries.push(base + 'track_name=' + encodeURIComponent(t) + '&artist_name=' + encodeURIComponent(a));
     tries.push(base + 'q=' + encodeURIComponent((a ? a + ' ' : '') + t));
     if (a) tries.push(base + 'q=' + encodeURIComponent(t));
-    let best = null;
+    // se prefiere SIEMPRE una letra sincronizada (aunque haya que buscar más); la normal queda de respaldo
+    let best = null, plainOnly = null;
+    const near = x => !duration || !x.duration || Math.abs(x.duration - duration) < 30;
     for (const url of tries) {
-      const list = json(await http('GET', url, '', { 'User-Agent': 'MTXMusic/1.1 (Android)' }));
+      const list = json(await http('GET', url, '', { 'User-Agent': 'MTXMusic/1.2 (Android)' }));
       if (!Array.isArray(list) || !list.length) continue;
-      const score = x => (x.syncedLyrics ? 0 : 1000) + (duration && x.duration ? Math.abs(x.duration - duration) : 30);
-      const pick = list.filter(x => x && (x.syncedLyrics || x.plainLyrics) && !x.instrumental).sort((x, y) => score(x) - score(y))[0];
-      if (pick && (!duration || !pick.duration || Math.abs(pick.duration - duration) < 25 || url === tries[tries.length - 1])) { best = pick; break; }
+      const dist = x => (duration && x.duration ? Math.abs(x.duration - duration) : 30);
+      const ok = list.filter(x => x && !x.instrumental && (x.syncedLyrics || x.plainLyrics)).sort((x, y) => dist(x) - dist(y));
+      const synced = ok.find(x => x.syncedLyrics && near(x)) || (url === tries[tries.length - 1] && ok.find(x => x.syncedLyrics));
+      if (synced) { best = synced; break; }
+      if (!plainOnly) plainOnly = ok.find(near) || null;
     }
+    if (!best) best = plainOnly;
     const res = best ? { synced: best.syncedLyrics ? parseLrc(best.syncedLyrics) : [], plain: best.plainLyrics || '' } : null;
     if (res) lyricsCache.set(key, res);
     return res;

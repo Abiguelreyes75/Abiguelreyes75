@@ -57,7 +57,45 @@
   };
 
   let embedSeq = 0;
-  function createEmbed(vid, start, onMessage) {
+
+  /* Reproductor nativo de Android (ExoPlayer): mismo "idioma" que el embed de YouTube para el resto del código.
+     Si el teléfono no logra sacar el audio de un video, esa canción se toca con el embed de YouTube. */
+  const audioHandlers = new Map();
+  window.__mtxAudio = (tok, type, a, b) => { const fn = audioHandlers.get(tok); if (fn) fn(type, a, b); };
+  let audioSeq = 0;
+  function createEmbed(vid, start, onMessage, iframeOnly) {
+    const N = window.MtxNative;
+    if (iframeOnly || !N || !N.audioLoad) return createIframeEmbed(vid, start, onMessage);
+    const tok = ++audioSeq;
+    let fallback = null, alive = true;
+    audioHandlers.set(tok, (type, a, b) => {
+      if (!alive) return;
+      if (type === 'state') onMessage({ event: 'onStateChange', info: Number(a) });
+      else if (type === 'time') onMessage({ event: 'infoDelivery', info: { currentTime: Number(a) || 0, duration: Number(b) || 0 } });
+      else if (type === 'error') {
+        audioHandlers.delete(tok);
+        console.warn('[mtxmusic] audio nativo falló (' + a + '), uso YouTube');
+        fallback = createIframeEmbed(vid, start, onMessage);
+      }
+    });
+    N.audioLoad(tok, vid, Number(start) || 0);
+    return {
+      native: true,
+      cmd(func, args) {
+        if (fallback) { fallback.cmd(func, args); return; }
+        if (func === 'playVideo') N.audioPlay(tok);
+        else if (func === 'pauseVideo') N.audioPause(tok);
+        else if (func === 'seekTo') N.audioSeek(tok, Number(args && args[0]) || 0);
+      },
+      destroy() {
+        alive = false;
+        audioHandlers.delete(tok);
+        if (fallback) fallback.destroy(); else N.audioStop(tok);
+      },
+    };
+  }
+
+  function createIframeEmbed(vid, start, onMessage) {
     const key = ++embedSeq;
     const f = document.createElement('iframe');
     f.setAttribute('allow', 'autoplay; encrypted-media');
@@ -79,7 +117,13 @@
     embeds.set(win, m => { clearInterval(listenTimer); onMessage(m); }); // el embed ya nos escucha
     return {
       cmd: (func, args) => raw({ event: 'command', func, args: args || [] }),
-      destroy() { alive = false; clearInterval(listenTimer); embeds.delete(win); try { f.remove(); } catch (e) {} },
+      destroy() {
+        alive = false; clearInterval(listenTimer); embeds.delete(win);
+        // baja el volumen en ~250 ms antes de quitarlo: sin "tum"
+        [40, 20, 8, 0].forEach((v, i) => setTimeout(() => raw({ event: 'command', func: 'setVolume', args: [v] }), i * 60));
+        setTimeout(() => { raw({ event: 'command', func: 'pauseVideo', args: [] }); }, 250);
+        setTimeout(() => { try { f.remove(); } catch (e) {} }, 320);
+      },
     };
   }
 
@@ -741,7 +785,7 @@
           <header class="mm-lyrhead">
             <button class="mm-btn mm-lyrclose">${icon('down')}</button>
             <div><span>LETRA</span><strong class="mm-lyrtitle"></strong></div>
-            <span class="mm-lyrsp"></span>
+            <span class="mm-lyroff"><button class="mm-btn mm-lyrm" title="Letra antes">−</button><em class="mm-lyrov">0.0s</em><button class="mm-btn mm-lyrp" title="Letra después">+</button></span>
           </header>
           <div class="mm-lyrbody"></div>
         </div>
@@ -1336,12 +1380,26 @@
     // -------------------------------------------------------- letra (lrclib.net, sincronizada si existe)
     const lyrEl = $('.mm-lyr'), lyrBody = $('.mm-lyrbody');
     let lyrFor = null, lyrData = null, lyrActive = -1, lyrToken = 0;
+    // ajuste de tiempo por canción (los videos con intro van desfasados)
+    let lyrOffsets = store('lyroff', {});
+    if (!lyrOffsets || typeof lyrOffsets !== 'object') lyrOffsets = {};
+    const lyrOffset = () => Number(lyrOffsets[lyrFor]) || 0;
+    function nudgeLyrics(d) {
+      if (!lyrFor) return;
+      const v = Math.round((lyrOffset() + d) * 10) / 10;
+      if (v) lyrOffsets[lyrFor] = v; else delete lyrOffsets[lyrFor];
+      const keys = Object.keys(lyrOffsets); if (keys.length > 300) delete lyrOffsets[keys[0]];
+      save('lyroff', lyrOffsets);
+      paintOffset();
+      lyrActive = -2;
+    }
+    const paintOffset = () => { const v = lyrOffset(); $('.mm-lyrov').textContent = (v > 0 ? '+' : '') + v.toFixed(1) + 's'; };
     async function loadLyrics() {
       const t = Player.current();
       $('.mm-lyrtitle').textContent = t ? `${t.title}` : '';
       if (!t) { lyrBody.replaceChildren(h('div', { class: 'mm-lyrmsg', text: 'No hay nada sonando' })); return; }
       if (lyrFor === t.id && lyrData) return;
-      lyrFor = t.id; lyrData = null; lyrActive = -1;
+      lyrFor = t.id; lyrData = null; lyrActive = -1; paintOffset();
       const token = ++lyrToken;
       lyrBody.replaceChildren(h('div', { class: 'mm-spinner' }));
       const res = await nui('lyrics', { title: t.title, artist: t.artist, duration: S.duration || t.duration || 0 });
@@ -1357,22 +1415,29 @@
       }
       if (lyrData.synced && lyrData.synced.length) {
         lyrBody.replaceChildren(h('div', { class: 'mm-lyrpad' }), ...lyrData.synced.map(l => {
-          const el = h('p', { class: 'mm-lyrl', text: l.s || '♪', onclick: () => Player.seek(l.t) });
+          const el = h('p', { class: 'mm-lyrl', text: l.s || '♪', onclick: () => Player.seek(Math.max(0, l.t + lyrOffset())) });
           return el;
         }), h('div', { class: 'mm-lyrpad' }), h('div', { class: 'mm-lyrsrc', text: 'Letra: LRCLIB' }));
       } else {
-        lyrBody.replaceChildren(h('div', { class: 'mm-lyrplain', text: lyrData.plain }), h('div', { class: 'mm-lyrsrc', text: 'Letra: LRCLIB (sin sincronizar)' }));
+        lyrBody.replaceChildren(h('div', { class: 'mm-lyrnote', text: 'Esta letra no viene sincronizada, por eso no se marca en tiempo real.' }),
+          h('div', { class: 'mm-lyrplain', text: lyrData.plain }), h('div', { class: 'mm-lyrsrc', text: 'Letra: LRCLIB' }));
       }
     }
     function tickLyrics() {
       if (!lyrEl.classList.contains('mm-open') || !lyrData || !lyrData.synced || !lyrData.synced.length) return;
-      const pos = Player.position() + 0.25;
+      const pos = Player.position() + 0.15 - lyrOffset();
       const L = lyrData.synced;
       let i = -1;
       for (let k = 0; k < L.length; k++) { if (L[k].t <= pos) i = k; else break; }
+      const rows = lyrBody.querySelectorAll('.mm-lyrl');
+      // barrido tipo karaoke en la línea que suena
+      if (i >= 0 && rows[i]) {
+        const end = L[i + 1] ? L[i + 1].t : L[i].t + 5;
+        const p = clamp((pos - L[i].t) / Math.max(0.4, Math.min(end - L[i].t, 12)), 0, 1);
+        rows[i].style.setProperty('--p', (p * 100).toFixed(1) + '%');
+      }
       if (i === lyrActive) return;
       lyrActive = i;
-      const rows = lyrBody.querySelectorAll('.mm-lyrl');
       rows.forEach((r, k) => { r.classList.toggle('mm-on', k === i); r.classList.toggle('mm-past', k < i); });
       if (i >= 0 && rows[i]) {
         const r = rows[i];
@@ -1381,6 +1446,8 @@
     }
     $('.mm-xlyr').addEventListener('click', () => { lyrEl.classList.add('mm-open'); loadLyrics(); });
     $('.mm-lyrclose').addEventListener('click', () => lyrEl.classList.remove('mm-open'));
+    $('.mm-lyrm').addEventListener('click', () => nudgeLyrics(-0.5));
+    $('.mm-lyrp').addEventListener('click', () => nudgeLyrics(0.5));
     $('.mm-xeq').addEventListener('click', () => eqPanel());
     $('.mm-xtimer').addEventListener('click', () => sleepMenu());
     Player.on(() => {
