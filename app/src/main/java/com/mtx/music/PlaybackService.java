@@ -6,7 +6,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.BroadcastReceiver;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioManager;
+import android.os.SystemClock;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -43,10 +47,19 @@ public class PlaybackService extends Service {
 
     private boolean playing;
     private String title = "", artist = "", thumbUrl = "", loadedThumb = "";
+    private double position, duration;
+    private long posAt = SystemClock.elapsedRealtime(); // cuándo se midió position
+
+    // audífonos desconectados → pausa (para que no suene de golpe por la bocina)
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (playing) MainActivity.command("pause");
+        }
+    };
     private Bitmap art;
 
     /** Llamado desde la página (MainActivity.Bridge). */
-    static void update(Context ctx, boolean playing, String title, String artist, String thumbnail) {
+    static void update(Context ctx, boolean playing, String title, String artist, String thumbnail, double position, double duration) {
         boolean hasTrack = title != null && !title.isEmpty();
         PlaybackService s = running;
         if (!hasTrack) {
@@ -54,13 +67,14 @@ public class PlaybackService extends Service {
             return;
         }
         if (s != null) {
-            s.main.post(() -> s.apply(playing, title, artist, thumbnail));
+            s.main.post(() -> { s.position = position; s.posAt = SystemClock.elapsedRealtime(); s.duration = duration; s.apply(playing, title, artist, thumbnail); });
             return;
         }
         if (!playing) return; // no se arranca el servicio por una canción en pausa
         Intent i = new Intent(ctx, PlaybackService.class)
                 .putExtra("playing", true).putExtra("title", title)
-                .putExtra("artist", artist).putExtra("thumb", thumbnail);
+                .putExtra("artist", artist).putExtra("thumb", thumbnail)
+                .putExtra("pos", position).putExtra("dur", duration);
         try {
             ctx.startForegroundService(i);
         } catch (Exception ignored) {
@@ -84,8 +98,17 @@ public class PlaybackService extends Service {
             @Override public void onSkipToNext() { MainActivity.command("next"); }
             @Override public void onSkipToPrevious() { MainActivity.command("prev"); }
             @Override public void onStop() { MainActivity.command("pause"); }
+            @Override public void onSeekTo(long ms) {
+                position = ms / 1000.0;
+                posAt = SystemClock.elapsedRealtime();
+                MainActivity.command("seek", position);
+            }
         });
         session.setActive(true);
+
+        IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisy, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(noisy, f);
 
         PowerManager pm = getSystemService(PowerManager.class);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MTXMusic:playback");
@@ -107,6 +130,9 @@ public class PlaybackService extends Service {
             title = str(intent.getStringExtra("title"));
             artist = str(intent.getStringExtra("artist"));
             thumbUrl = str(intent.getStringExtra("thumb"));
+            position = intent.getDoubleExtra("pos", 0);
+            duration = intent.getDoubleExtra("dur", 0);
+            posAt = SystemClock.elapsedRealtime();
         }
         Notification n = build();
         try {
@@ -126,6 +152,9 @@ public class PlaybackService extends Service {
     private static String str(String s) { return s == null ? "" : s; }
 
     private void apply(boolean playing, String title, String artist, String thumb) {
+        long now = SystemClock.elapsedRealtime();
+        if (this.playing) position += (now - posAt) / 1000.0; // lo que avanzó desde la última medida
+        posAt = now;
         this.playing = playing;
         this.title = str(title);
         this.artist = str(artist);
@@ -141,13 +170,15 @@ public class PlaybackService extends Service {
 
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
-                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP)
+                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP
+                        | PlaybackState.ACTION_SEEK_TO)
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                        (long) (position * 1000), playing ? 1f : 0f, now)
                 .build());
         MediaMetadata.Builder meta = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, this.title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, this.artist);
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, this.artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, (long) (duration * 1000));
         if (art != null && this.thumbUrl.equals(loadedThumb)) meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
         session.setMetadata(meta.build());
 
@@ -218,6 +249,7 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         running = null;
+        try { unregisterReceiver(noisy); } catch (Exception ignored) { }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         if (session != null) { session.setActive(false); session.release(); }

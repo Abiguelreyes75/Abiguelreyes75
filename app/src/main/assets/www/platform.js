@@ -100,6 +100,56 @@
     return ids;
   }
 
+  /* ---------------------------------------------------------------- letras (lrclib.net, gratis y sin llave) */
+  // Los títulos de YouTube traen de todo: "Artista - Canción (Video Oficial) ft. Otro"
+  function cleanNames(title, artist) {
+    let t = String(title || ''), a = String(artist || '');
+    a = a.replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').replace(/\s+(official|oficial)$/i, '').trim();
+    const parts = t.split(/\s+[-–—|]\s+/);
+    if (parts.length >= 2) { a = parts[0].trim(); t = parts.slice(1).join(' ').trim(); }
+    t = t.replace(/[(\[][^)\]]*[)\]]/g, ' ')
+      .replace(/\b(official\s+(music\s+)?video|video\s+oficial|official\s+audio|audio\s+oficial|lyric\s+video|video\s+lyrics?|letra|visualizer)\b/gi, ' ')
+      .replace(/\s+(ft\.?|feat\.?|featuring)\s.*$/i, '')
+      .replace(/["“”]/g, '').replace(/\s+/g, ' ').trim();
+    a = a.split(/\s*,\s*|\s+&\s+|\s+x\s+|\s+(?:ft\.?|feat\.?)\s+/i)[0].trim();
+    return { t, a };
+  }
+
+  function parseLrc(text) {
+    const out = [];
+    String(text || '').split(/\r?\n/).forEach(line => {
+      const tags = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+      if (!tags.length) return;
+      const s = line.replace(/\[[^\]]*\]/g, '').trim();
+      tags.forEach(m => out.push({ t: Number(m[1]) * 60 + Number(m[2]), s }));
+    });
+    return out.sort((x, y) => x.t - y.t);
+  }
+
+  const lyricsCache = new Map();
+  async function findLyrics(title, artist, duration) {
+    const { t, a } = cleanNames(title, artist);
+    if (!t) return null;
+    const key = (t + '|' + a).toLowerCase();
+    if (lyricsCache.has(key)) return lyricsCache.get(key);
+    const base = 'https://lrclib.net/api/search?';
+    const tries = [];
+    if (a) tries.push(base + 'track_name=' + encodeURIComponent(t) + '&artist_name=' + encodeURIComponent(a));
+    tries.push(base + 'q=' + encodeURIComponent((a ? a + ' ' : '') + t));
+    if (a) tries.push(base + 'q=' + encodeURIComponent(t));
+    let best = null;
+    for (const url of tries) {
+      const list = json(await http('GET', url, '', { 'User-Agent': 'MTXMusic/1.1 (Android)' }));
+      if (!Array.isArray(list) || !list.length) continue;
+      const score = x => (x.syncedLyrics ? 0 : 1000) + (duration && x.duration ? Math.abs(x.duration - duration) : 30);
+      const pick = list.filter(x => x && (x.syncedLyrics || x.plainLyrics) && !x.instrumental).sort((x, y) => score(x) - score(y))[0];
+      if (pick && (!duration || !pick.duration || Math.abs(pick.duration - duration) < 25 || url === tries[tries.length - 1])) { best = pick; break; }
+    }
+    const res = best ? { synced: best.syncedLyrics ? parseLrc(best.syncedLyrics) : [], plain: best.plainLyrics || '' } : null;
+    if (res) lyricsCache.set(key, res);
+    return res;
+  }
+
   /* ---------------------------------------------------------------- lo que antes contestaba Lua */
   const handlers = {
     config: () => ({ name: 'MTX Music', accent: '#1ed760', defaultVolume: 60 }),
@@ -116,17 +166,21 @@
       if (t && typeof t.videoId === 'string' && t.videoId.length === 11) return { ids: [t.videoId] };
       return { ids: await resolve(t && t.title, t && t.artist) };
     },
+    lyrics: d => findLyrics(d.title, d.artist, Number(d.duration) || 0),
     state(d) {
       // notificación con controles + mantener la app viva con la pantalla apagada
       const t = d && d.track;
-      if (Native && Native.setPlaying) Native.setPlaying(!!(d && d.playing), t ? String(t.title || '') : '', t ? String(t.artist || '') : '', t ? String(t.thumbnail || '') : '');
+      if (Native && Native.setPlaying) {
+        Native.setPlaying(!!(d && d.playing), t ? String(t.title || '') : '', t ? String(t.artist || '') : '', t ? String(t.thumbnail || '') : '',
+          Number(d && d.position) || 0, Number(d && d.duration) || 0);
+      }
       return 'ok';
     },
   };
   window.MtxBackend = { call: (name, data) => (handlers[name] ? handlers[name](data || {}) : null) };
 
   /* ---------------------------------------------------------------- botones de la notificación / audífonos */
-  window.__mtxCmd = cmd => window.postMessage({ mtxm: cmd }, '*');
+  window.__mtxCmd = (cmd, data) => window.postMessage({ mtxm: cmd, data }, '*');
 
   /* ---------------------------------------------------------------- botón Atrás de Android
      true = lo manejó la app; false = Android manda la app al fondo (la música sigue). */
@@ -134,6 +188,7 @@
     const q = s => document.querySelector(s);
     const modal = q('.mm-modal.mm-open');
     if (modal) { modal.dispatchEvent(new MouseEvent('click', { bubbles: true })); return true; }
+    if (q('.mm-lyr.mm-open')) { q('.mm-lyrclose').click(); return true; }
     if (q('.mm-sheet.mm-open')) { q('.mm-sheetclose').click(); return true; }
     if (q('.mm-np.mm-open')) { q('.mm-npclose').click(); return true; }
     const back = q('.mm-view .mm-back');

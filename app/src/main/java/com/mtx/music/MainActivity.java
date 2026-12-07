@@ -4,6 +4,12 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.ContentObserver;
+import android.media.AudioManager;
+import android.media.audiofx.AudioEffect;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -40,6 +46,10 @@ public class MainActivity extends Activity {
 
     private KeepAliveWebView web;
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private final AudioFx fx = new AudioFx();
+    private AudioManager audio;
+    private ContentObserver volumeObserver;
+    private int lastVolume = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -47,6 +57,21 @@ public class MainActivity extends Activity {
         instance = this;
         getWindow().setStatusBarColor(Color.parseColor("#09090b"));
         getWindow().setNavigationBarColor(Color.parseColor("#09090b"));
+
+        // Los botones de volumen siempre mueven el volumen multimedia, y la barra de la app lo sigue
+        audio = getSystemService(AudioManager.class);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        lastVolume = volumePercent();
+        volumeObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange) {
+                int v = volumePercent();
+                if (v == lastVolume) return;
+                lastVolume = v;
+                command("sysvol", v);
+            }
+        };
+        getContentResolver().registerContentObserver(Settings.System.CONTENT_URI, true, volumeObserver);
 
         web = new KeepAliveWebView(this);
         web.setBackgroundColor(Color.parseColor("#09090b"));
@@ -106,11 +131,22 @@ public class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
+    private int volumePercent() {
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (max <= 0) return 0;
+        return Math.round(audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max);
+    }
+
     /** Botones de la notificación, pantalla de bloqueo y audífonos → la página. */
     static void command(String cmd) {
+        command(cmd, Double.NaN);
+    }
+
+    static void command(String cmd, double value) {
         MainActivity a = instance;
         if (a == null || a.web == null) return;
-        final String js = "window.__mtxCmd && window.__mtxCmd(" + JSONObject.quote(cmd) + ")";
+        final String arg = Double.isNaN(value) ? "" : "," + value;
+        final String js = "window.__mtxCmd && window.__mtxCmd(" + JSONObject.quote(cmd) + arg + ")";
         a.runOnUiThread(() -> { if (a.web != null) a.web.evaluateJavascript(js, null); });
     }
 
@@ -130,10 +166,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         instance = null;
+        if (volumeObserver != null) getContentResolver().unregisterContentObserver(volumeObserver);
+        fx.release();
         stopService(new Intent(this, PlaybackService.class));
         if (web != null) { web.destroy(); web = null; }
         pool.shutdownNow();
         super.onDestroy();
+    }
+
+    private Intent systemEqIntent() {
+        return new Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, 0)
+                .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, getPackageName())
+                .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC);
     }
 
     /** Lo que la página puede pedirle a Android (window.MtxNative). */
@@ -149,7 +194,7 @@ public class MainActivity extends Activity {
                 try {
                     URL u = new URL(url);
                     String host = u.getHost();
-                    if (!"https".equals(u.getProtocol()) || !(host.equals("youtube.com") || host.endsWith(".youtube.com"))) {
+                    if (!"https".equals(u.getProtocol()) || !(host.equals("youtube.com") || host.endsWith(".youtube.com") || host.equals("lrclib.net"))) {
                         throw new SecurityException("host no permitido");
                     }
                     c = (HttpURLConnection) u.openConnection();
@@ -189,8 +234,43 @@ public class MainActivity extends Activity {
 
         /** Estado del reproductor → notificación multimedia (y mantiene viva la app con la pantalla apagada). */
         @JavascriptInterface
-        public void setPlaying(boolean playing, String title, String artist, String thumbnail) {
-            PlaybackService.update(MainActivity.this, playing, title, artist, thumbnail);
+        public void setPlaying(boolean playing, String title, String artist, String thumbnail, double position, double duration) {
+            PlaybackService.update(MainActivity.this, playing, title, artist, thumbnail, position, duration);
+        }
+
+        /** Volumen multimedia del teléfono, 0..100 (la barra de volumen de la app). */
+        @JavascriptInterface
+        public int getSystemVolume() {
+            return volumePercent();
+        }
+
+        @JavascriptInterface
+        public void setSystemVolume(int percent) {
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int idx = Math.round(Math.max(0, Math.min(100, percent)) * max / 100f);
+            if (percent > 0 && idx == 0) idx = 1;
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0);
+            lastVolume = volumePercent();
+        }
+
+        /** Ecualizador: qué soporta el teléfono (bandas, bajos, 3D, volumen extra). */
+        @JavascriptInterface
+        public String fxInfo() {
+            return fx.info(systemEqIntent().resolveActivity(getPackageManager()) != null);
+        }
+
+        @JavascriptInterface
+        public void fxApply(String json) {
+            fx.apply(json);
+        }
+
+        /** Abre el ecualizador del teléfono (Dolby, SoundAlive, etc.) si tiene. */
+        @JavascriptInterface
+        public boolean openSystemEq() {
+            Intent i = systemEqIntent();
+            if (i.resolveActivity(getPackageManager()) == null) return false;
+            runOnUiThread(() -> { try { startActivityForResult(i, 77); } catch (Exception ignored) { } });
+            return true;
         }
 
         /** Compartir una playlist como texto (WhatsApp, Telegram, etc.). */

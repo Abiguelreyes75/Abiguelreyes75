@@ -83,11 +83,19 @@
     };
   }
 
+  /* ================================================================ ANDROID */
+  const NATIVE = window.MtxNative || null;
+  const sysVolume = () => { try { return NATIVE && NATIVE.getSystemVolume ? Number(NATIVE.getSystemVolume()) : null; } catch (e) { return null; } };
+  const hasSysVolume = () => !!(NATIVE && NATIVE.setSystemVolume);
+
+  // Temporizador para dormir: a una hora fija (at) o al terminar la canción (eot)
+  const Sleep = { at: 0, eot: false };
+
   /* ================================================================ REPRODUCTOR (vive aunque se cierre la app) */
 
   const Player = (() => {
     const MAX_QUEUE = 150;
-    const S = { queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, volume: store('volume', 60), shuffle: false, repeat: 'off', videoId: null, mode: 'earbuds' };
+    const S = { queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, volume: sysVolume() ?? store('volume', 60), shuffle: false, repeat: 'off', videoId: null, mode: 'earbuds' };
     const subs = new Set();
     let sampledAt = performance.now();
     let original = null;      // orden de la cola antes de mezclar
@@ -95,6 +103,7 @@
     let candidates = [], attempt = 0, loadToken = 0, failStreak = 0;
 
     const current = () => S.queue[S.index] || null;
+    const ytVolume = () => (hasSysVolume() ? 100 : S.volume);
 
     let emitTimer = null, lastReport = '';
     function emit() {
@@ -103,8 +112,8 @@
         emitTimer = null;
         subs.forEach(fn => { try { fn(); } catch (e) { console.error('[mtxmusic]', e); } });
         const t = current();
-        const report = JSON.stringify([S.playing, t && t.id]);
-        if (report !== lastReport) { lastReport = report; nui('state', { playing: S.playing, track: t }); }
+        const report = JSON.stringify([S.playing, t && t.id, Math.round(S.duration)]);
+        if (report !== lastReport) { lastReport = report; nui('state', { playing: S.playing, track: t, position: position(), duration: S.duration }); }
       }, 0);
     }
 
@@ -152,7 +161,7 @@
           S.playing = true; S.loading = false; failStreak = 0;
           S.videoId = candidates[attempt] || S.videoId;
           if (triedMuted) { yt('unMute'); triedMuted = false; }
-          yt('setVolume', [S.volume]);
+          yt('setVolume', [ytVolume()]);
           reportSpeaker();
           break;
         case 2: S.playing = false; reportSpeaker(); break;
@@ -160,6 +169,7 @@
         case 0: // terminó
           S.playing = false;
           if (S.repeat === 'one') { lastState = null; yt('seekTo', [0, true]); yt('playVideo'); }
+          else if (Sleep.eot) { Sleep.eot = false; say('Temporizador: música detenida'); }
           else next(true);
           break;
       }
@@ -176,7 +186,7 @@
     function onYtMessage(m) {
       const info = m.info;
       switch (m.event) {
-        case 'onReady': yt('setVolume', [S.volume]); yt('playVideo'); break;
+        case 'onReady': yt('setVolume', [ytVolume()]); yt('playVideo'); break;
         case 'onError': onYtError(info); break;
         case 'onStateChange': onYtState(Number(info)); break;
         case 'initialDelivery':
@@ -273,6 +283,7 @@
       S.position = clamp(Number(t) || 0, 0, S.duration || 1e6);
       sampledAt = performance.now();
       yt('seekTo', [S.position, true]);
+      lastReport = '';
       reportSpeaker();
       emit();
     }
@@ -290,7 +301,8 @@
 
     function setVolume(v) {
       S.volume = clamp(Math.round(Number(v) || 0), 0, 100);
-      yt('setVolume', [S.volume]);
+      if (hasSysVolume()) NATIVE.setSystemVolume(S.volume);
+      else yt('setVolume', [S.volume]);
       save('volume', S.volume);
       reportSpeaker();
       emit();
@@ -330,6 +342,8 @@
         case 'prev': prev(); break;
         case 'stop': stop(); break;
         case 'volume': setVolume(m.data); break;
+        case 'sysvol': S.volume = clamp(Math.round(Number(m.data) || 0), 0, 100); emit(); break;
+        case 'seek': seek(m.data); break;
         case 'mode': setMode(m.data); break;
       }
     });
@@ -343,8 +357,77 @@
     nui('mode').then(r => { if (r && r.mode) setMode(r.mode); });
 
     return {
-      S, current, position, playTrack, addQueue, removeQueue, playIndex, next, prev, seek, toggle, setVolume, setShuffle, cycleRepeat, stop,
+      S, current, position, playTrack, pause, addQueue, removeQueue, playIndex, next, prev, seek, toggle, setVolume, setShuffle, cycleRepeat, stop,
       on(fn) { subs.add(fn); return () => subs.delete(fn); },
+    };
+  })();
+
+  setInterval(() => {
+    if (Sleep.at && Date.now() >= Sleep.at) { Sleep.at = 0; Player.pause(); say('Temporizador: música detenida'); }
+  }, 1000);
+
+  /* ================================================================ ECUALIZADOR (efectos de audio de Android) */
+  const EQ = (() => {
+    let info = null;
+    try { info = NATIVE && NATIVE.fxInfo ? JSON.parse(NATIVE.fxInfo()) : null; } catch (e) { info = null; }
+    if (!info || typeof info !== 'object') info = {};
+    info = Object.assign({ supported: false, bands: [], min: -1500, max: 1500, bass: false, virt: false, loud: false, system: false }, info);
+    const minDb = info.min / 100, maxDb = info.max / 100;
+
+    // curvas en dB a 60 / 230 / 910 / 3.6k / 14k Hz; se adaptan a las bandas que tenga el teléfono
+    const PF = [60, 230, 910, 3600, 14000];
+    const PRESETS = [
+      ['Normal', [0, 0, 0, 0, 0]], ['Más bajos', [6, 4, 0, 0, 0]], ['Reggaetón', [6, 3, -1, 1, 3]],
+      ['Corridos', [3, 1, 1, 3, 2]], ['Pop', [-1, 2, 4, 2, -1]], ['Rock', [5, 2, -2, 2, 4]],
+      ['Hip hop', [5, 3, 0, 1, 2]], ['Electrónica', [5, 3, 0, 2, 5]], ['Voces', [-2, 0, 3, 4, 1]],
+      ['Acústico', [3, 1, 1, 2, 3]], ['Más agudos', [0, 0, 0, 3, 6]], ['Noche', [-3, -1, 0, -1, -3]],
+    ];
+    function gainAt(curve, hz) {
+      const x = Math.log(Math.max(20, hz));
+      if (hz <= PF[0]) return curve[0];
+      for (let i = 1; i < PF.length; i++) {
+        if (hz <= PF[i]) {
+          const a = Math.log(PF[i - 1]), b = Math.log(PF[i]);
+          return curve[i - 1] + (curve[i] - curve[i - 1]) * (x - a) / (b - a);
+        }
+      }
+      return curve[curve.length - 1];
+    }
+    const presetBands = name => {
+      const p = PRESETS.find(x => x[0] === name) || PRESETS[0];
+      return info.bands.map(b => clamp(Math.round(gainAt(p[1], b.freq) * 2) / 2, minDb, maxDb));
+    };
+
+    let st = store('eq', null);
+    if (!st || typeof st !== 'object') st = {};
+    st = Object.assign({ on: false, preset: 'Normal', bands: null, bass: 0, virt: 0, loud: 0 }, st);
+    if (!Array.isArray(st.bands) || st.bands.length !== info.bands.length) st.bands = presetBands(st.preset === 'custom' ? 'Normal' : st.preset);
+
+    let timer = null;
+    function apply(now) {
+      save('eq', st);
+      clearTimeout(timer);
+      const send = () => {
+        if (!NATIVE || !NATIVE.fxApply) return;
+        try {
+          NATIVE.fxApply(JSON.stringify({
+            on: !!st.on, bands: st.bands.map(db => Math.round(db * 100)),
+            bass: Math.round(st.bass * 10), virt: Math.round(st.virt * 10), loud: Math.round(st.loud * 10),
+          }));
+        } catch (e) { console.error('[mtxmusic] eq', e); }
+      };
+      if (now) send(); else timer = setTimeout(send, 60);
+    }
+    if (st.on) apply(true);
+
+    return {
+      info, PRESETS, st, minDb, maxDb,
+      setOn(on) { st.on = !!on; apply(true); },
+      setPreset(name) { st.preset = name; st.bands = presetBands(name); apply(); },
+      setBand(i, db) { st.bands[i] = clamp(Number(db) || 0, minDb, maxDb); st.preset = 'custom'; apply(); },
+      setFx(key, v) { st[key] = clamp(Number(v) || 0, 0, 100); apply(); },
+      reset() { st.preset = 'Normal'; st.bands = presetBands('Normal'); st.bass = 0; st.virt = 0; st.loud = 0; apply(true); },
+      openSystem() { try { return !!(NATIVE && NATIVE.openSystemEq && NATIVE.openSystemEq()); } catch (e) { return false; } },
     };
   })();
 
@@ -546,6 +629,9 @@
     edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
     trash: 'M6 19a2 2 0 002 2h8a2 2 0 002-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
     minus: 'M7 11v2h10v-2H7zm5-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
+    eq: 'M10 20h4V4h-4v16zm-6 0h4v-8H4v8zM16 9v11h4V9h-4z',
+    timer: 'M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61l1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42A8.96 8.96 0 0012 4a9 9 0 109 9c0-2.12-.74-4.07-1.97-5.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z',
+    lyrics: 'M14 17H4v2h10v-2zm6-8H4v2h16V9zM4 15h16v-2H4v2zM4 5v2h16V5H4z',
     share: 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11A2.99 2.99 0 0021 5a3 3 0 10-5.91.7L8.04 9.81A3 3 0 105 15c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65A2.92 2.92 0 1018 16.08z',
   };
   const icon = name => `<svg class="mm-i" viewBox="0 0 24 24"><path d="${P[name]}"/></svg>`;
@@ -644,7 +730,20 @@
             <button class="mm-btn mm-crepeat"></button>
           </div>
           <div class="mm-vol">${icon('volLow')}<input type="range" class="mm-range mm-volume" min="0" max="100" step="1" value="60">${icon('volHigh')}</div>
+          <div class="mm-npextra">
+            <button class="mm-xbtn mm-xlyr">${icon('lyrics')}<span>Letra</span></button>
+            <button class="mm-xbtn mm-xeq">${icon('eq')}<span>Ecualizador</span></button>
+            <button class="mm-xbtn mm-xtimer">${icon('timer')}<span>Temporizador</span></button>
+          </div>
           <div class="mm-npstatus"></div>
+        </div>
+        <div class="mm-lyr">
+          <header class="mm-lyrhead">
+            <button class="mm-btn mm-lyrclose">${icon('down')}</button>
+            <div><span>LETRA</span><strong class="mm-lyrtitle"></strong></div>
+            <span class="mm-lyrsp"></span>
+          </header>
+          <div class="mm-lyrbody"></div>
         </div>
       </section>
       <section class="mm-sheet">
@@ -898,6 +997,7 @@
 
     function renderLibrary() {
       const parts = [h('div', { class: 'mm-head' }, h('h1', { text: 'Tu biblioteca' }),
+        h('button', { class: 'mm-btn mm-headbtn', icon: 'eq', title: 'Ecualizador', onclick: () => eqPanel() }),
         h('button', { class: 'mm-btn mm-headbtn', icon: 'plus', title: 'Crear playlist', onclick: async () => { const pl = await newPlaylistFlow(); if (pl) openPlaylist(pl.id); } }))];
       const rows = [libRow(h('div', { class: 'mm-cover mm-liked-tile', icon: 'heart' }), 'Tus Me gusta', `Playlist · ${liked.length} canciones`, () => openLiked())];
       playlists.forEach(pl => rows.push(libRow(playlistCover(pl), pl.name, `Playlist · ${pl.tracks.length} canciones`, () => openPlaylist(pl.id))));
@@ -1080,7 +1180,7 @@
       const ahead = Math.max(0, S.queue.length - (S.index + 1));
       $('.mm-npctx').textContent = ahead ? `${ahead} en la cola` : (cfgName || 'MTX Music');
       $('.mm-npstatus').textContent = S.loading ? 'Cargando…'
-        : '';
+        : sleepText();
       const on = isLiked(t);
       for (const b of [$('.mm-mlike'), $('.mm-nplike')]) { b.classList.toggle('mm-liked', on); b.innerHTML = icon(on ? 'heart' : 'heartO'); }
       markActive();
@@ -1111,6 +1211,11 @@
         $('.mm-mbar span').style.width = dur ? `${(pos / dur) * 100}%` : '0%';
         if (!seeking) { seekEl.max = dur || 100; seekEl.value = pos; fill(seekEl); $('.mm-tpos').textContent = fmt(pos); }
         $('.mm-tdur').textContent = fmt(dur);
+        tickLyrics();
+        const sl = S.loading ? 'Cargando…' : sleepText();
+        if ($('.mm-npstatus').textContent !== sl) $('.mm-npstatus').textContent = sl;
+        $('.mm-xtimer').classList.toggle('mm-act', !!(Sleep.at || Sleep.eot));
+        $('.mm-xeq').classList.toggle('mm-act', !!EQ.st.on);
       }
       requestAnimationFrame(tick);
     }
@@ -1139,6 +1244,150 @@
     $('.mm-npqueue').addEventListener('click', () => { renderQueue(); sheet.classList.add('mm-open'); });
     $('.mm-sheetclose').addEventListener('click', () => sheet.classList.remove('mm-open'));
     root.querySelectorAll('.mm-tabs button').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+    // -------------------------------------------------------- temporizador
+    function sleepText() {
+      if (Sleep.eot) return '⏾ Se detendrá al terminar esta canción';
+      if (Sleep.at) { const m = Math.max(1, Math.ceil((Sleep.at - Date.now()) / 60000)); return `⏾ Se detendrá en ${m} min`; }
+      return '';
+    }
+    function sleepMenu() {
+      const set = (min, label) => () => { Sleep.eot = false; Sleep.at = Date.now() + min * 60000; say(`Temporizador: ${label}`); paintPlayer(); };
+      const rows = [];
+      if (Sleep.at || Sleep.eot) rows.push(menuRow('close', 'Desactivar temporizador', () => { Sleep.at = 0; Sleep.eot = false; say('Temporizador desactivado'); paintPlayer(); }, true));
+      [[5, '5 minutos'], [15, '15 minutos'], [30, '30 minutos'], [45, '45 minutos'], [60, '1 hora'], [90, '1 hora y media']].forEach(([m, l]) => rows.push(menuRow('timer', l, set(m, l))));
+      rows.push(menuRow('note', 'Al terminar esta canción', () => { Sleep.at = 0; Sleep.eot = true; say('Se detendrá al terminar esta canción'); paintPlayer(); }));
+      openModal([h('div', { class: 'mm-mhead' }, h('strong', { text: 'Temporizador para dormir' })), h('div', { class: 'mm-mlist' }, rows)], 'sheet');
+    }
+
+    // -------------------------------------------------------- ecualizador
+    function eqPanel() {
+      const I = EQ.info, st = EQ.st;
+      const dbText = v => (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + ' dB';
+      const hzText = f => f >= 1000 ? (Math.round(f / 100) / 10) + 'k' : String(Math.round(f));
+      const box = h('div', { class: 'mm-eq' + (st.on ? '' : ' mm-eqoff') });
+
+      const sw = h('button', { class: 'mm-switch' + (st.on ? ' mm-on' : ''), onclick: () => {
+        EQ.setOn(!st.on);
+        sw.classList.toggle('mm-on', st.on);
+        box.classList.toggle('mm-eqoff', !st.on);
+        say(st.on ? 'Ecualizador activado' : 'Ecualizador desactivado');
+      } }, h('i'));
+      const head = h('div', { class: 'mm-mhead mm-eqhead' }, h('strong', { text: 'Ecualizador' }), I.supported || I.bass || I.virt || I.loud ? sw : null);
+
+      const parts = [];
+      if (!I.supported && !I.bass && !I.virt && !I.loud) {
+        parts.push(h('p', { class: 'mm-eqnote', text: 'Este teléfono no deja aplicar el ecualizador de MTX Music. Usa el ecualizador del sistema.' }));
+      }
+
+      const sliders = [], labels = [];
+      let chips = [];
+      const paintChips = () => chips.forEach(c => c.classList.toggle('mm-on', c.dataset.p === st.preset));
+      const paintBands = () => sliders.forEach((r, i) => { r.value = st.bands[i]; labels[i].textContent = dbText(st.bands[i]); });
+
+      if (I.supported && I.bands.length) {
+        chips = EQ.PRESETS.map(([name]) => {
+          const c = h('button', { class: 'mm-chip', text: name, onclick: () => {
+            EQ.setPreset(name);
+            if (!st.on) { EQ.setOn(true); sw.classList.add('mm-on'); box.classList.remove('mm-eqoff'); }
+            paintChips(); paintBands();
+          } });
+          c.dataset.p = name;
+          return c;
+        });
+        const custom = h('button', { class: 'mm-chip', text: 'Personalizado', onclick: () => {} });
+        custom.dataset.p = 'custom';
+        chips.push(custom);
+        parts.push(h('div', { class: 'mm-eqpresets' }, chips));
+
+        parts.push(h('div', { class: 'mm-eqbands' }, I.bands.map((b, i) => {
+          const lab = h('span', { class: 'mm-eqdb' });
+          const r = h('input', { type: 'range', class: 'mm-eqv', min: String(EQ.minDb), max: String(EQ.maxDb), step: '0.5' });
+          r.addEventListener('input', () => { EQ.setBand(i, r.value); lab.textContent = dbText(st.bands[i]); paintChips(); });
+          sliders.push(r); labels.push(lab);
+          return h('div', { class: 'mm-eqband' }, lab, h('div', { class: 'mm-eqtrack' }, r), h('span', { class: 'mm-eqhz', text: hzText(b.freq) }));
+        })));
+        paintChips(); paintBands();
+      }
+
+      const fx = [];
+      const fxRow = (key, label, hint) => {
+        const val = h('span', { class: 'mm-eqfxv', text: st[key] + '%' });
+        const r = h('input', { type: 'range', class: 'mm-range', min: '0', max: '100', step: '1' });
+        r.value = st[key];
+        fill(r);
+        r.addEventListener('input', () => { EQ.setFx(key, r.value); val.textContent = st[key] + '%'; fill(r); });
+        fx.push(h('div', { class: 'mm-eqfx' }, h('div', { class: 'mm-eqfxl' }, h('strong', { text: label }), h('small', { text: hint }), val), r));
+      };
+      if (I.bass) fxRow('bass', 'Refuerzo de bajos', 'Más golpe en los graves');
+      if (I.virt) fxRow('virt', 'Sonido 3D', 'Mejor con audífonos');
+      if (I.loud) fxRow('loud', 'Volumen extra', 'Sube el volumen por encima del máximo');
+      if (fx.length) parts.push(h('div', { class: 'mm-eqfxs' }, fx));
+
+      const btns = [];
+      if (I.supported || fx.length) btns.push(h('button', { class: 'mm-pill', text: 'Restablecer', onclick: () => { EQ.reset(); closeModal(); eqPanel(); } }));
+      if (I.system) btns.push(h('button', { class: 'mm-pill', text: 'Ecualizador del sistema', onclick: () => { if (!EQ.openSystem()) say('Tu teléfono no tiene ecualizador del sistema'); } }));
+      if (btns.length) parts.push(h('div', { class: 'mm-eqbtns' }, btns));
+
+      box.append(...parts);
+      openModal([head, box], 'sheet');
+    }
+
+    // -------------------------------------------------------- letra (lrclib.net, sincronizada si existe)
+    const lyrEl = $('.mm-lyr'), lyrBody = $('.mm-lyrbody');
+    let lyrFor = null, lyrData = null, lyrActive = -1, lyrToken = 0;
+    async function loadLyrics() {
+      const t = Player.current();
+      $('.mm-lyrtitle').textContent = t ? `${t.title}` : '';
+      if (!t) { lyrBody.replaceChildren(h('div', { class: 'mm-lyrmsg', text: 'No hay nada sonando' })); return; }
+      if (lyrFor === t.id && lyrData) return;
+      lyrFor = t.id; lyrData = null; lyrActive = -1;
+      const token = ++lyrToken;
+      lyrBody.replaceChildren(h('div', { class: 'mm-spinner' }));
+      const res = await nui('lyrics', { title: t.title, artist: t.artist, duration: S.duration || t.duration || 0 });
+      if (token !== lyrToken) return;
+      lyrData = res && (res.synced && res.synced.length || res.plain) ? res : { none: true };
+      paintLyrics();
+    }
+    function paintLyrics() {
+      lyrBody.scrollTop = 0;
+      if (!lyrData || lyrData.none) {
+        lyrBody.replaceChildren(h('div', { class: 'mm-lyrmsg', text: 'No encontramos la letra de esta canción' }));
+        return;
+      }
+      if (lyrData.synced && lyrData.synced.length) {
+        lyrBody.replaceChildren(h('div', { class: 'mm-lyrpad' }), ...lyrData.synced.map(l => {
+          const el = h('p', { class: 'mm-lyrl', text: l.s || '♪', onclick: () => Player.seek(l.t) });
+          return el;
+        }), h('div', { class: 'mm-lyrpad' }), h('div', { class: 'mm-lyrsrc', text: 'Letra: LRCLIB' }));
+      } else {
+        lyrBody.replaceChildren(h('div', { class: 'mm-lyrplain', text: lyrData.plain }), h('div', { class: 'mm-lyrsrc', text: 'Letra: LRCLIB (sin sincronizar)' }));
+      }
+    }
+    function tickLyrics() {
+      if (!lyrEl.classList.contains('mm-open') || !lyrData || !lyrData.synced || !lyrData.synced.length) return;
+      const pos = Player.position() + 0.25;
+      const L = lyrData.synced;
+      let i = -1;
+      for (let k = 0; k < L.length; k++) { if (L[k].t <= pos) i = k; else break; }
+      if (i === lyrActive) return;
+      lyrActive = i;
+      const rows = lyrBody.querySelectorAll('.mm-lyrl');
+      rows.forEach((r, k) => { r.classList.toggle('mm-on', k === i); r.classList.toggle('mm-past', k < i); });
+      if (i >= 0 && rows[i]) {
+        const r = rows[i];
+        lyrBody.scrollTo({ top: r.offsetTop - lyrBody.clientHeight * 0.38, behavior: 'smooth' });
+      }
+    }
+    $('.mm-xlyr').addEventListener('click', () => { lyrEl.classList.add('mm-open'); loadLyrics(); });
+    $('.mm-lyrclose').addEventListener('click', () => lyrEl.classList.remove('mm-open'));
+    $('.mm-xeq').addEventListener('click', () => eqPanel());
+    $('.mm-xtimer').addEventListener('click', () => sleepMenu());
+    Player.on(() => {
+      const t = Player.current();
+      if (lyrEl.classList.contains('mm-open') && t && t.id !== lyrFor) loadLyrics();
+      if (!t) lyrEl.classList.remove('mm-open');
+    });
 
     const offPlayer = Player.on(paintPlayer);
     likeSubs.add(paintLikes);
@@ -1179,6 +1428,6 @@
       cfgName = cfg.name;
       App.define('mtxmusic', { name: cfgName });
     }
-    if (store('volume', null) == null && typeof cfg.defaultVolume === 'number') Player.setVolume(cfg.defaultVolume);
+    if (!hasSysVolume() && store('volume', null) == null && typeof cfg.defaultVolume === 'number') Player.setVolume(cfg.defaultVolume);
   });
 })();
