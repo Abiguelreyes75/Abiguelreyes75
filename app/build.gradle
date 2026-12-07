@@ -10,8 +10,8 @@ android {
         applicationId 'com.mtx.music'
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName '1.2'
+        versionCode 4
+        versionName '1.2.1'
     }
 
     // Llave propia del proyecto: así cada APK nuevo se instala ENCIMA del anterior sin perder tus playlists.

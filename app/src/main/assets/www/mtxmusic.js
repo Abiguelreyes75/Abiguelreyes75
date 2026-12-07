@@ -1414,8 +1414,21 @@
         return;
       }
       if (lyrData.synced && lyrData.synced.length) {
-        lyrBody.replaceChildren(h('div', { class: 'mm-lyrpad' }), ...lyrData.synced.map(l => {
-          const el = h('p', { class: 'mm-lyrl', text: l.s || '♪', onclick: () => Player.seek(Math.max(0, l.t + lyrOffset())) });
+        lyrBody.replaceChildren(h('div', { class: 'mm-lyrtop' }), ...lyrData.synced.map(l => {
+          const el = h('p', { class: 'mm-lyrl', onclick: () => Player.seek(Math.max(0, l.t + lyrOffset())) });
+          // palabra por palabra: el color avanza en orden de lectura aunque la línea ocupe dos renglones
+          const words = [];
+          let chars = 0;
+          (l.s || '♪').split(/(\s+)/).forEach(part => {
+            if (!part) return;
+            if (/^\s+$/.test(part)) { el.append(part); chars += 1; return; }
+            const w = h('span', { class: 'mm-lw', text: part });
+            words.push({ el: w, a: chars, b: chars + part.length, p: -1 });
+            chars += part.length;
+            el.append(w);
+          });
+          el._words = words;
+          el._chars = Math.max(1, chars);
           return el;
         }), h('div', { class: 'mm-lyrpad' }), h('div', { class: 'mm-lyrsrc', text: 'Letra: LRCLIB' }));
       } else {
@@ -1434,7 +1447,11 @@
       if (i >= 0 && rows[i]) {
         const end = L[i + 1] ? L[i + 1].t : L[i].t + 5;
         const p = clamp((pos - L[i].t) / Math.max(0.4, Math.min(end - L[i].t, 12)), 0, 1);
-        rows[i].style.setProperty('--p', (p * 100).toFixed(1) + '%');
+        const row = rows[i], done = p * row._chars;
+        (row._words || []).forEach(w => {
+          const wp = Math.round(clamp((done - w.a) / (w.b - w.a), 0, 1) * 100);
+          if (wp !== w.p) { w.p = wp; w.el.style.setProperty('--p', wp + '%'); }
+        });
       }
       if (i === lyrActive) return;
       lyrActive = i;
