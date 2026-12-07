@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -36,3 +36,12 @@ jobs:
         with:
           name: MTX-Music-APK
           path: MTX-Music.apk
+
+      # El APK también queda en la rama mtx-music-apk (fácil de bajar)
+      - name: Guardar APK en rama
+        run: |
+          mkdir out && cp MTX-Music.apk out/ && cd out
+          git init -q -b mtx-music-apk
+          git -c user.name=github-actions -c user.email=actions@github.com add MTX-Music.apk
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "APK ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" mtx-music-apk
