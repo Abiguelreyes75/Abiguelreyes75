@@ -1,0 +1,326 @@
+/* ===================== MTX Music (js/apps/mtxmusic.js) =====================
+   Todo va dentro de .mm y con prefijo mm- para no chocar con las clases del teléfono. */
+:root {
+	--mm-accent: #1ed760;
+	--mm-glow: rgba(30, 215, 96, 0.22);   /* mtxmusic.js lo recalcula desde Config.MtxMusic.accent */
+	--mm-mini: #263a2d;
+}
+
+.mm {
+	--bg: #09090b;
+	--surface-2: #232329;
+	--text: #fff;
+	--muted: #a1a1aa;
+	--faint: #52525b;
+	/* Alto de la barra de estado y del margen de abajo del teléfono que se use (PearPhone, NOVA, Fold abierto o
+	   cerrado: cada uno tiene los suyos, y el Fold además pone zoom). Antes eran fijos (68 / 34) y en el Fold
+	   todo quedaba descuadrado. */
+	--top: var(--statusbar-h, 68px);
+	--bottom: var(--safe-bottom, 34px);
+	position: absolute; inset: 0; z-index: 1;
+	display: flex; flex-direction: column; overflow: hidden;
+	color: var(--text); user-select: none; -webkit-font-smoothing: antialiased;
+	background: radial-gradient(120% 45% at 50% 0%, var(--mm-glow), transparent 70%), var(--bg);
+}
+.mm * { box-sizing: border-box; }
+.mm button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
+/* el NOVA (One UI) dibuja un recuadro en el botón pulsado o con foco: en la app no hace falta */
+.mm button:focus, .mm button:focus-visible, .mm button:active { outline: none !important; box-shadow: none; }
+.mm .mm-tabs button { border: 0 !important; outline: none !important; -webkit-tap-highlight-color: transparent; }
+.mm input { font: inherit; }
+.mm svg.mm-i { width: 24px; height: 24px; fill: currentColor; display: block; flex: none; }
+
+/* ------------------------------------------------------------ vistas */
+
+.mm-view { flex: 1; overflow-y: auto; overflow-x: hidden; padding: calc(var(--top) + 6px) 18px 16px; scrollbar-width: none; }
+.mm-view::-webkit-scrollbar { display: none; }
+
+.mm-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 18px; }
+.mm-head h1 { margin: 0; font-size: 27px; font-weight: 800; letter-spacing: -0.4px; }
+.mm-logo { width: 34px; height: 34px; border-radius: 50%; background: var(--mm-accent); color: #000; display: grid; place-items: center; }
+.mm-logo svg.mm-i { width: 20px; height: 20px; }
+
+.mm h2.mm-sec { font-size: 19px; font-weight: 750; margin: 22px 0 12px; letter-spacing: -0.2px; }
+.mm-back { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+
+.mm-shortcuts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mm-shortcut { display: flex; align-items: center; gap: 10px; height: 56px; background: rgba(255, 255, 255, 0.08); border-radius: 6px; overflow: hidden; text-align: left; font-weight: 700; font-size: 13.5px; }
+.mm-shortcut:active { background: rgba(255, 255, 255, 0.14); }
+.mm-shortcut .mm-cover { width: 56px; height: 56px; border-radius: 0; }
+.mm-shortcut span { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; padding-right: 8px; }
+.mm-cover.mm-liked-tile { background: linear-gradient(135deg, #450af5, #c4efd9); color: #fff; }
+
+.mm-cards { display: flex; gap: 14px; overflow-x: auto; margin: 0 -18px; padding: 0 18px 4px; scrollbar-width: none; }
+.mm-cards::-webkit-scrollbar { display: none; }
+.mm-card { width: 140px; flex: none; text-align: left; }
+.mm-card .mm-cover { width: 140px; height: 140px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.mm-card .mm-ct { margin-top: 8px; font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-card .mm-cs { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.mm-genres { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mm-genre { position: relative; height: 92px; border-radius: 8px; overflow: hidden; text-align: left; padding: 12px !important; font-size: 17px; font-weight: 800; letter-spacing: -0.2px; display: block; }
+.mm-genre::after { content: ""; position: absolute; right: -14px; bottom: -10px; width: 64px; height: 64px; border-radius: 6px; background: rgba(0, 0, 0, 0.22); transform: rotate(24deg); }
+
+.mm-empty { color: var(--muted); text-align: center; padding: 40px 20px; font-size: 14px; line-height: 1.5; }
+.mm-empty svg.mm-i { width: 44px; height: 44px; margin: 0 auto 10px; color: var(--faint); }
+
+.mm-searchbar { position: sticky; top: -6px; z-index: 2; margin: 0 -18px 12px; padding: 6px 18px 10px; background: linear-gradient(var(--bg) 75%, transparent); }
+.mm-searchbox { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px; background: #fff; color: #121212; border-radius: 8px; }
+.mm-searchbox input { flex: 1; border: 0; outline: 0; background: transparent; color: #121212; font-size: 15px; font-weight: 600; min-width: 0; }
+.mm-searchbox input::placeholder { color: #6b6b6b; font-weight: 500; }
+.mm-searchbox .mm-clear { color: #121212; opacity: 0.6; }
+
+.mm-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.mm-chip { padding: 8px 14px !important; border-radius: 99px; background: var(--surface-2) !important; font-size: 13px; font-weight: 600; }
+
+.mm-artist { display: flex; align-items: center; gap: 14px; padding: 8px 0 12px; width: 100%; text-align: left; }
+.mm-artist .mm-cover { width: 64px; height: 64px; border-radius: 50%; }
+.mm-artist strong { display: block; font-size: 16px; }
+.mm-artist small { color: var(--muted); font-size: 13px; }
+
+.mm-spinner { width: 34px; height: 34px; margin: 40px auto; border: 3px solid var(--surface-2); border-top-color: var(--mm-accent); border-radius: 50%; animation: mm-spin 0.8s linear infinite; }
+@keyframes mm-spin { to { transform: rotate(360deg); } }
+
+/* filas de canciones */
+.mm-tracks { display: flex; flex-direction: column; }
+.mm-track { display: flex; align-items: center; gap: 12px; padding: 7px 0; width: 100%; text-align: left; cursor: pointer; }
+.mm-track .mm-cover { width: 50px; height: 50px; border-radius: 4px; }
+.mm-tt { flex: 1; min-width: 0; }
+.mm-t1 { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-track.mm-on .mm-t1 { color: var(--mm-accent); }
+.mm-t2 { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.mm-t2 span { overflow: hidden; text-overflow: ellipsis; }
+.mm-badge { flex: none; font-size: 9.5px; font-weight: 800; font-style: normal; background: var(--muted); color: #000; border-radius: 2px; padding: 1px 4px; }
+.mm-ta { display: flex; align-items: center; gap: 2px; color: var(--muted); }
+.mm-ta .mm-btn { width: 36px; height: 36px; }
+.mm .mm-liked { color: var(--mm-accent); }
+
+.mm-libhead { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 18px; }
+.mm-libart { width: 120px; height: 120px; border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.mm-libart.mm-round { border-radius: 50%; }
+.mm-libart svg.mm-i { width: 48px; height: 48px; }
+.mm-libinfo { min-width: 0; }
+.mm-libinfo small { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.6px; }
+.mm-libinfo h2 { margin: 4px 0 6px; font-size: 26px; font-weight: 850; letter-spacing: -0.5px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.mm-libinfo p { margin: 0; color: var(--muted); font-size: 13px; }
+.mm-playrow { display: flex; align-items: center; gap: 14px; margin: 0 0 12px; }
+.mm-playbig { width: 52px; height: 52px; border-radius: 50% !important; background: var(--mm-accent) !important; color: #000 !important; display: grid; place-items: center; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
+.mm-playbig:active { transform: scale(0.94); }
+.mm-playbig svg.mm-i { width: 28px; height: 28px; }
+
+/* portadas */
+.mm-cover { position: relative; flex: none; overflow: hidden; background: linear-gradient(135deg, #2b2b33, #17171c); display: grid; place-items: center; color: var(--faint); }
+.mm-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.mm-btn { width: 40px; height: 40px; display: grid !important; place-items: center; border-radius: 50%; transition: transform 0.12s, color 0.15s; }
+.mm-btn:active { transform: scale(0.9); }
+
+/* ------------------------------------------------------------ mini reproductor */
+
+.mm-mini { position: relative; margin: 0 8px 6px; height: 58px; padding: 0 6px 0 8px; display: flex; align-items: center; gap: 10px; border-radius: 9px; background: var(--mm-mini); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); cursor: pointer; overflow: hidden; flex: none; }
+.mm-mini.mm-hide { display: none; }
+.mm-mini .mm-cover { width: 42px; height: 42px; border-radius: 4px; }
+.mm-mtext { flex: 1; min-width: 0; }
+.mm-m1 { font-size: 14px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-m2 { font-size: 12.5px; color: rgba(255, 255, 255, 0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-mplay svg.mm-i { width: 28px; height: 28px; }
+.mm-mbar { position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.2); border-radius: 2px; overflow: hidden; }
+.mm-mbar span { display: block; height: 100%; width: 0; background: #fff; }
+
+/* ------------------------------------------------------------ pestañas */
+
+.mm-tabs { display: flex; flex: none; padding: 6px 12px var(--bottom); background: linear-gradient(transparent, rgba(0, 0, 0, 0.92) 30%); }
+.mm-tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: var(--muted); padding: 6px 0; }
+.mm-tabs button.mm-on { color: var(--text); }
+
+/* ------------------------------------------------------------ reproduciendo */
+
+.mm-np { position: absolute; inset: 0; z-index: 20; overflow: hidden; background: #121214; transform: translateY(100%); transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.mm-np.mm-open { transform: none; }
+.mm-npbg { position: absolute; inset: -60px; background-size: cover; background-position: center; filter: blur(50px) brightness(0.45) saturate(1.3); transform: scale(1.2); }
+.mm-npbg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.75)); }
+.mm-npin { position: relative; height: 100%; display: flex; flex-direction: column; padding: calc(var(--top) + 4px) 26px calc(var(--bottom) + 18px); }
+.mm-nphead { display: flex; align-items: center; justify-content: space-between; }
+.mm-nphead div { text-align: center; min-width: 0; }
+.mm-nphead span { display: block; font-size: 10.5px; letter-spacing: 1.2px; color: rgba(255, 255, 255, 0.7); font-weight: 700; }
+.mm-nphead strong { font-size: 13px; }
+.mm-npcover { width: 100%; aspect-ratio: 1; margin: 30px 0 28px; border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); transition: transform 0.3s; }
+.mm-npcover svg.mm-i { width: 80px; height: 80px; }
+.mm-np.mm-paused .mm-npcover { transform: scale(0.93); }
+.mm-npmeta { display: flex; align-items: center; gap: 12px; }
+.mm-nptext { flex: 1; min-width: 0; }
+.mm-np1 { font-size: 23px; font-weight: 800; letter-spacing: -0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-np2 { font-size: 15.5px; color: rgba(255, 255, 255, 0.7); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-nplike svg.mm-i { width: 28px; height: 28px; }
+.mm-npprog { margin-top: 22px; }
+.mm-times { display: flex; justify-content: space-between; font-size: 12px; color: rgba(255, 255, 255, 0.65); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.mm-ctrls { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+.mm-ctrls .mm-btn { color: rgba(255, 255, 255, 0.85); position: relative; }
+.mm-ctrls .mm-big svg.mm-i { width: 38px; height: 38px; }
+.mm-ctrls .mm-act { color: var(--mm-accent); }
+.mm-ctrls .mm-act::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--mm-accent); }
+.mm-play { width: 70px; height: 70px; border-radius: 50% !important; background: #fff !important; color: #000 !important; display: grid !important; place-items: center; transition: transform 0.12s; }
+.mm-play:active { transform: scale(0.94); }
+.mm-play svg.mm-i { width: 36px; height: 36px; }
+.mm-vol { display: flex; align-items: center; gap: 12px; margin-top: 26px; color: rgba(255, 255, 255, 0.7); }
+.mm-vol svg.mm-i { width: 20px; height: 20px; }
+.mm-vol .mm-range { flex: 1; }
+.mm-npstatus { text-align: center; font-size: 12.5px; color: rgba(255, 255, 255, 0.6); margin-top: auto; min-height: 18px; }
+
+.mm .mm-range { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 4px; outline: 0; margin: 8px 0; padding: 0; border: 0;
+	background: linear-gradient(to right, #fff var(--fill, 0%), rgba(255, 255, 255, 0.25) var(--fill, 0%)); }
+.mm .mm-range::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
+.mm .mm-range:active { background: linear-gradient(to right, var(--mm-accent) var(--fill, 0%), rgba(255, 255, 255, 0.25) var(--fill, 0%)); }
+
+/* ------------------------------------------------------------ cola */
+
+.mm-sheet { position: absolute; inset: 0; z-index: 30; background: #121214; display: flex; flex-direction: column; padding-top: var(--top); transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.mm-sheet.mm-open { transform: none; }
+.mm-sheethead { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px 6px 20px; font-size: 17px; }
+.mm-sheetbody { flex: 1; overflow-y: auto; padding: 6px 20px calc(var(--bottom) + 16px); scrollbar-width: none; }
+.mm-sheetbody::-webkit-scrollbar { display: none; }
+.mm-sheetbody h3 { font-size: 15px; margin: 14px 0 8px; }
+
+/* ------------------------------------------------------------ biblioteca y playlists (estilo Spotify) */
+
+.mm-headbtn { color: var(--text); }
+.mm-headbtn svg.mm-i { width: 28px; height: 28px; }
+.mm-grow { flex: 1; }
+.mm-playrow .mm-btn { color: var(--muted); }
+.mm-playrow .mm-btn svg.mm-i { width: 26px; height: 26px; }
+
+.mm-librows { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
+.mm-librow { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 8px; width: 100%; text-align: left; }
+.mm-librow:active { background: rgba(255, 255, 255, 0.07); }
+.mm-librow .mm-cover { width: 58px; height: 58px; border-radius: 5px; }
+.mm-librow .mm-t1 { font-size: 15.5px; }
+
+.mm-cover.mm-mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.mm-cover.mm-mosaic img { position: static; width: 100%; height: 100%; object-fit: cover; }
+.mm-cover.mm-plcover { background: linear-gradient(135deg, #3a3a44, #1c1c22); }
+.mm-cover.mm-newtile { background: #2a2a2a; color: var(--text); }
+.mm-cover.mm-newtile svg.mm-i { width: 28px; height: 28px; }
+
+.mm-cta { margin: 22px 0 6px; padding: 20px; border-radius: 12px; background: linear-gradient(135deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03)); text-align: center; }
+.mm-cta strong { display: block; font-size: 17px; margin-bottom: 6px; }
+.mm-cta p { margin: 0 0 14px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.mm-empty .mm-pill { margin-top: 16px; }
+
+.mm-pill { display: inline-flex !important; align-items: center; justify-content: center; height: 40px; padding: 0 22px !important; border-radius: 99px !important; font-weight: 700; font-size: 14px; background: transparent; border: 1px solid rgba(255, 255, 255, 0.35) !important; color: var(--text); transition: transform 0.12s; }
+.mm-pill:active { transform: scale(0.95); }
+.mm-pill-white { background: #fff !important; color: #000 !important; border-color: #fff !important; }
+.mm-pill-on { background: var(--mm-accent) !important; color: #000 !important; border-color: var(--mm-accent) !important; }
+.mm-pill-danger { background: #e22134 !important; color: #fff !important; border-color: #e22134 !important; }
+
+.mm-npmeta .mm-npadd { color: rgba(255, 255, 255, 0.85); }
+.mm-npmeta .mm-npadd svg.mm-i { width: 28px; height: 28px; }
+
+/* ------------------------------------------------------------ ventanas (menú de canción, elegir playlist, nombre) */
+
+.mm-modal { position: absolute; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0); transition: background 0.22s; }
+.mm-modal.mm-open { background: rgba(0, 0, 0, 0.62); }
+.mm-modal-dialog { align-items: center; }
+.mm-msheet { width: 100%; max-height: 78%; display: flex; flex-direction: column; background: #242424; border-radius: 16px 16px 0 0; padding: 6px 0 calc(var(--bottom) + 8px); transform: translateY(100%); transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.mm-modal.mm-open .mm-msheet { transform: none; }
+.mm-grab { width: 38px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.28); margin: 4px auto 8px; flex: none; }
+.mm-mhead { padding: 4px 20px 10px; font-size: 16px; flex: none; }
+.mm-mtrack { display: flex; align-items: center; gap: 12px; padding: 6px 20px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin-bottom: 6px; flex: none; }
+.mm-mtrack .mm-cover { width: 48px; height: 48px; border-radius: 4px; }
+.mm-mlist { overflow-y: auto; scrollbar-width: none; }
+.mm-mlist::-webkit-scrollbar { display: none; }
+.mm-mrow { display: flex !important; align-items: center; gap: 16px; width: 100%; padding: 13px 22px !important; font-size: 15.5px; font-weight: 600; text-align: left; }
+.mm-mrow:active { background: rgba(255, 255, 255, 0.07); }
+.mm-mrow svg.mm-i { color: var(--muted); }
+.mm-mrow.mm-danger, .mm-mrow.mm-danger svg.mm-i { color: #ff5c6c; }
+.mm-prow { display: flex !important; align-items: center; gap: 12px; width: 100%; padding: 7px 20px !important; text-align: left; }
+.mm-prow:active { background: rgba(255, 255, 255, 0.07); }
+.mm-prow .mm-cover { width: 50px; height: 50px; border-radius: 4px; }
+.mm-prow.mm-has .mm-t2 { color: var(--mm-accent); }
+
+.mm-dialog { width: calc(100% - 48px); max-width: 380px; background: #282828; border-radius: 14px; padding: 22px 20px 18px; transform: scale(0.94); opacity: 0; transition: transform 0.2s, opacity 0.2s; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); }
+.mm-modal.mm-open .mm-dialog { transform: none; opacity: 1; }
+.mm-dtitle { font-size: 19px; font-weight: 800; text-align: center; margin-bottom: 16px; letter-spacing: -0.2px; }
+.mm-dtext { margin: -6px 0 16px; text-align: center; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.mm .mm-dinput { width: 100%; background: transparent; border: 0; border-bottom: 2px solid rgba(255, 255, 255, 0.3); color: var(--text); font-size: 24px; font-weight: 800; text-align: center; padding: 6px 2px 10px; outline: 0; margin-bottom: 20px; user-select: text; }
+.mm .mm-dinput:focus { border-bottom-color: var(--mm-accent); }
+.mm-dbtns { display: flex; justify-content: center; gap: 12px; }
+
+/* ------------------------------------------------------------ teléfonos plegables (PearPhone Fold / NOVA Fold)
+   Cerrado: márgenes de tableta y más columnas. Abierto: el contenido centrado con un ancho cómodo (no estirado de
+   borde a borde), el reproductor en dos mitades (portada a la izquierda, controles a la derecha) y las ventanas
+   centradas. El teléfono normal queda igual. */
+
+body.form-fold .mm-view { padding-left: 28px; padding-right: 28px; }
+/* la barra de búsqueda: su fondo (para tapar lo que pasa por debajo al hacer scroll) está medido para los márgenes del
+   teléfono normal y en el Fold quedaba como una caja negra. Aquí va sin fondo y se desplaza con el contenido. */
+body.form-fold .mm-searchbar { position: static; margin: 0 0 14px; padding: 0; background: none; }
+body.form-fold .mm-searchbox { height: 48px; border-radius: 10px; }
+body.form-fold .mm-cards { margin: 0 -28px; padding: 0 28px 4px; }
+body.form-fold .mm-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+body.form-fold .mm-genres { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+body.form-fold .mm-libart { width: 160px; height: 160px; }
+body.form-fold .mm-npcover { width: min(100%, 330px); align-self: center; }
+
+/* PearPhone Fold: la barra de estado va en vertical a la derecha (cámara, hora, wifi) en TODAS las apps. El contenido
+   se queda antes de ella, pero el fondo debe seguir por debajo (como en las apps del teléfono). El reproductor, la cola y
+   los menús son capas propias de la app y se cortaban antes de la barra, dejando una franja negra. */
+body.os-ios.form-fold .mm { overflow: clip; overflow-clip-margin: var(--rail-w, 0px); background-origin: border-box; }
+/* el reproductor ocupa también la zona de la barra (su fondo difuminado llega de borde a borde), y el CONTENIDO se aparta
+   con un margen interior del ancho de la barra: así queda centrado en la parte visible y nada se esconde debajo */
+body.os-ios.form-fold .mm-np { right: calc(-1 * var(--rail-w, 0px)); }
+body.os-ios.form-fold .mm-npin { padding-right: calc(26px + var(--rail-w, 0px)); }
+body.os-ios.form-fold.fold-open .mm-npin { padding-right: calc(40px + var(--rail-w, 0px)); }
+
+/* Fold CERRADO: la pantalla es más baja que la de un teléfono normal y el reproductor no cabía (los controles y el
+   volumen se salían por abajo). Portada más pequeña y ajustada al alto, márgenes más cortos, y si aun así no cabe se
+   puede deslizar en vez de cortarse. */
+body.form-fold:not(.fold-open) .mm-npin { padding-top: calc(var(--top) + 2px); padding-bottom: calc(var(--bottom) + 10px); overflow-y: auto; scrollbar-width: none; container-type: size; }
+body.form-fold:not(.fold-open) .mm-npin::-webkit-scrollbar { display: none; }
+body.form-fold:not(.fold-open) .mm-npcover { flex: none; width: min(100%, 230px); width: min(100%, 250px, 38cqh); margin: 14px 0 14px; }
+body.form-fold:not(.fold-open) .mm-np1 { font-size: 20px; }
+body.form-fold:not(.fold-open) .mm-np2 { font-size: 14px; }
+body.form-fold:not(.fold-open) .mm-npprog { margin-top: 10px; }
+body.form-fold:not(.fold-open) .mm-ctrls { margin-top: 6px; }
+body.form-fold:not(.fold-open) .mm-play { width: 60px; height: 60px; }
+body.form-fold:not(.fold-open) .mm-play svg.mm-i { width: 30px; height: 30px; }
+body.form-fold:not(.fold-open) .mm-ctrls .mm-big svg.mm-i { width: 32px; height: 32px; }
+body.form-fold:not(.fold-open) .mm-vol { margin-top: 14px; }
+body.form-fold:not(.fold-open) .mm-npstatus { margin-top: 12px; flex: none; }
+body.form-fold .mm-msheet { max-width: 560px; border-radius: 16px; margin-bottom: 14px; }
+
+body.form-fold.fold-open .mm-view { padding-left: max(32px, calc(50% - 470px)); padding-right: max(32px, calc(50% - 470px)); }
+body.form-fold.fold-open .mm-cards { margin: 0; padding: 0 0 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; overflow: visible; }
+body.form-fold.fold-open .mm-card { width: auto; }
+body.form-fold.fold-open .mm-card .mm-cover { width: 100%; height: auto; aspect-ratio: 1; }
+body.form-fold.fold-open .mm-shortcuts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+body.form-fold.fold-open .mm-genres { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+body.form-fold.fold-open .mm-libart { width: 200px; height: 200px; }
+body.form-fold.fold-open .mm-libinfo h2 { font-size: 34px; }
+/* Abierto: como Spotify en tableta. Las pestañas pasan a una barra lateral a la izquierda, el contenido ocupa el resto
+   y el mini reproductor va abajo a todo lo ancho (antes la barra de abajo quedaba encogida al centro y dejaba un hueco). */
+/* La barra lateral va FIJA a la izquierda con ancho fijo y SIN fondo propio (solo una línea fina): con el zoom del
+   Fold, una columna de cuadrícula con fondo quedaba más ancha que su sitio y dejaba una franja oscura encima del
+   contenido. El contenido empieza justo después de la barra. */
+body.form-fold.fold-open .mm { --mm-side: 200px; }
+body.form-fold.fold-open .mm-tabs { position: absolute; z-index: 3; left: 0; top: 0; bottom: 0; width: var(--mm-side); flex-direction: column; justify-content: flex-start; gap: 4px; padding: calc(var(--top) + 18px) 10px 12px; background: none; border-right: 1px solid rgba(255, 255, 255, 0.07); }
+body.form-fold.fold-open .mm-tabs button { flex: none; width: 100%; flex-direction: row; justify-content: flex-start; gap: 14px; font-size: 15px; font-weight: 700; padding: 11px 14px; border-radius: 10px; }
+body.form-fold.fold-open .mm-tabs button.mm-on { background: rgba(255, 255, 255, 0.1); }
+body.form-fold.fold-open .mm-tabs button svg.mm-i { width: 24px; height: 24px; }
+body.form-fold.fold-open .mm-view { margin-left: var(--mm-side); padding-bottom: 16px; }
+body.form-fold.fold-open .mm-mini { position: relative; z-index: 4; margin: 8px 14px calc(var(--bottom) + 8px); height: 66px; }
+body.form-fold.fold-open .mm-mini .mm-cover { width: 50px; height: 50px; }
+/* sin mini reproductor, que el contenido llegue hasta abajo */
+body.form-fold.fold-open .mm-mini.mm-hide + .mm-tabs { bottom: 0; }
+body.form-fold.fold-open .mm:has(.mm-mini.mm-hide) .mm-view { padding-bottom: calc(var(--bottom) + 16px); }
+
+/* reproductor en dos mitades */
+body.form-fold.fold-open .mm-npin { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 440px); grid-template-rows: auto 1fr auto auto auto auto 1fr auto; column-gap: 64px; justify-content: center; padding-left: 40px; padding-right: 40px; }
+body.form-fold.fold-open .mm-nphead { grid-column: 1 / -1; grid-row: 1; }
+body.form-fold.fold-open .mm-npcover { grid-column: 1; grid-row: 2 / 8; align-self: center; width: 100%; max-width: 380px; margin: 0; }
+body.form-fold.fold-open .mm-npmeta { grid-column: 2; grid-row: 3; }
+body.form-fold.fold-open .mm-npprog { grid-column: 2; grid-row: 4; }
+body.form-fold.fold-open .mm-ctrls { grid-column: 2; grid-row: 5; }
+body.form-fold.fold-open .mm-vol { grid-column: 2; grid-row: 6; }
+body.form-fold.fold-open .mm-npstatus { grid-column: 1 / -1; grid-row: 8; }
+
+body.form-fold.fold-open .mm-sheetbody, body.form-fold.fold-open .mm-sheethead { width: 100%; max-width: 760px; align-self: center; }

@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.mtx.music'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.mtx.music'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // Llave propia del proyecto: así cada APK nuevo se instala ENCIMA del anterior sin perder tus playlists.
+    signingConfigs {
+        mtx {
+            storeFile file('mtx.keystore')
+            storePassword 'mtxmusic'
+            keyAlias 'mtx'
+            keyPassword 'mtxmusic'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.mtx
+        }
+        debug {
+            signingConfig signingConfigs.mtx
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

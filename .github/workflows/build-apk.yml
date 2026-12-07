@@ -1,0 +1,38 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [mtx-music-android]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Compilar
+        run: gradle assembleRelease --no-daemon
+
+      - name: Renombrar
+        run: cp app/build/outputs/apk/release/app-release.apk MTX-Music.apk
+
+      # Se puede bajar desde Actions (zip) ...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MTX-Music-APK
+          path: MTX-Music.apk

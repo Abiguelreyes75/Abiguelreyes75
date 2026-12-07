@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>MTX Music</title>
+<link rel="stylesheet" href="app-mtxmusic.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #09090b; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  /* la barra de estado y la de navegación son de Android: dentro de la app solo un pequeño margen */
+  :root { --statusbar-h: calc(env(safe-area-inset-top, 0px) + 14px); --safe-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); }
+  .app-window, .nav-stack { position: fixed; inset: 0; }
+  #toast { position: fixed; left: 50%; bottom: 150px; z-index: 50; max-width: 86vw; transform: translate(-50%, 12px);
+    padding: 10px 16px; border-radius: 12px; background: rgba(40, 40, 46, .96); color: #fff; font-size: 14px;
+    text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+</style>
+</head>
+<body>
+<script src="platform.js"></script>
+<script src="mtxmusic.js"></script>
+</body>
+</html>
